@@ -1,0 +1,11 @@
+/* add border, padding and hide oveflow*/
+.search {
+    border : 1px solid black  ;
+    padding : 5px ;
+    overflow : hidden ;
+}
+
+/* move button to the right */
+.filterButton {
+    float : right ;
+}

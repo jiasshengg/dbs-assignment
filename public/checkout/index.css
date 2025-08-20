@@ -1,0 +1,15 @@
+/* Don't apply flexbox to product-container, just cart-info */
+.cart-info {
+    display: flex; 
+    gap: 20px;
+}
+
+h1 {
+    text-align: center;
+}
+
+/* Optional: Add some spacing between products */
+.product-row {
+    border-bottom: 1px solid black;
+    padding-bottom: 5px;
+}

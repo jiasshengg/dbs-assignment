@@ -1,0 +1,1160 @@
+--
+-- PostgreSQL database dump
+--
+
+-- Dumped from database version 16.9
+-- Dumped by pg_dump version 17.5
+
+-- Started on 2025-08-15 04:42:35 +08
+
+SET statement_timeout = 0;
+SET lock_timeout = 0;
+SET idle_in_transaction_session_timeout = 0;
+SET transaction_timeout = 0;
+SET client_encoding = 'UTF8';
+SET standard_conforming_strings = on;
+SELECT pg_catalog.set_config('search_path', '', false);
+SET check_function_bodies = false;
+SET xmloption = content;
+SET client_min_messages = warning;
+SET row_security = off;
+
+--
+-- TOC entry 242 (class 1255 OID 17324)
+-- Name: add_to_cart(integer, integer, integer); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.add_to_cart(p_userid integer, p_productid integer, p_quantity integer) RETURNS text
+    LANGUAGE plpgsql
+    AS $$ 
+BEGIN 
+	IF EXISTS (
+		SELECT 1 FROM cart
+		WHERE userId = p_userId 
+		AND productId = p_productId
+	) THEN 
+		UPDATE cart 
+		SET quantity = quantity + p_quantity,
+		updated_at = NOW() 
+		WHERE userId = p_userId 
+		AND productId = p_productId ;
+		
+	RETURN 'Successfully added to cart' ;
+
+	ELSE
+		INSERT INTO cart (userId, productId, quantity, created_At) 
+		VALUES (p_userId, p_productId, p_quantity, NOW()) ;
+	
+	RETURN 'Product added to cart' ;
+	END IF ;
+END ;
+$$;
+
+
+--
+-- TOC entry 257 (class 1255 OID 17298)
+-- Name: create_comment(integer, integer, character varying, integer); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.create_comment(p_userid integer, p_reviewid integer, p_text character varying, p_parentid integer DEFAULT NULL::integer) RETURNS text
+    LANGUAGE plpgsql
+    AS $$ 
+BEGIN 
+	IF NOT EXISTS (
+		SELECT 1 FROM reviews WHERE id = p_reviewId
+	) THEN 
+	RETURN 'Review does not exist' ;
+	END IF ;
+
+	IF p_parentId IS NOT NULL THEN 
+		IF NOT EXISTS (
+			SELECT 1 FROM comments
+			WHERE id = p_parentId 
+			AND reviewId = p_reviewId
+		) THEN
+			RETURN 'Parent comment does not exists or does not belong to the same review' ;
+		END IF ;
+	END IF ;
+
+	INSERT INTO comments (userId, reviewId, text, parent_Id, created_at)
+	VALUES (p_userId, p_reviewId, p_text, p_parentId, NOW()) ;
+
+	RETURN 'Comment successfully created' ;
+	
+END ;
+$$;
+
+
+--
+-- TOC entry 238 (class 1255 OID 17242)
+-- Name: create_review(integer, integer, integer, character varying); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.create_review(p_userid integer, p_productid integer, p_rating integer DEFAULT NULL::integer, p_text character varying DEFAULT NULL::character varying) RETURNS text
+    LANGUAGE plpgsql
+    AS $$ 
+BEGIN 
+	IF NOT EXISTS (
+        SELECT 1
+        FROM sale_order so
+        JOIN sale_order_item soi ON so.id = soi.sale_order_id
+        WHERE so.member_id = p_userId
+          AND soi.product_id = p_productId
+          AND so.status = 'COMPLETED'
+    ) THEN
+	RETURN 'Error, you can only leave a review on products you have purchased and completed' ;
+	END IF ;
+
+	IF EXISTS (
+		SELECT 1 FROM reviews 
+		WHERE userId = p_userId AND productId = p_productId
+	) THEN
+	RETURN 'You have already written a review for this product' ;
+	END IF ;
+
+	INSERT INTO reviews (userID, productID, rating, text)
+    VALUES (p_userId, p_productId, p_rating, p_text);
+
+	RETURN 'Review created successfully ! ' ;
+END ;
+
+$$;
+
+
+--
+-- TOC entry 255 (class 1255 OID 17295)
+-- Name: delete_comment(integer, integer); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.delete_comment(p_id integer, p_userid integer) RETURNS text
+    LANGUAGE plpgsql
+    AS $$ 
+BEGIN 
+	IF NOT EXISTS (
+		SELECT 1 FROM comments 
+		WHERE id = p_id 
+	) THEN 	
+		RETURN 'Comment not found' ;
+	END IF ;
+
+	IF NOT EXISTS (
+		SELECT 1 FROM comments
+		WHERE id = p_id 
+		AND userId = p_userId 
+	) THEN 
+		RETURN 'This comment does not belong to you' ;
+	END IF ;
+
+	DELETE FROM comments WHERE id = p_id ;
+
+	RETURN 'Comment successfully deleted' ;
+END ;
+$$;
+
+
+--
+-- TOC entry 241 (class 1255 OID 17291)
+-- Name: delete_review(integer, integer); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.delete_review(p_reviewid integer, p_userid integer) RETURNS text
+    LANGUAGE plpgsql
+    AS $$ 
+BEGIN 
+
+	IF NOT EXISTS (
+	SELECT 1 FROM reviews WHERE id = p_reviewId
+	) THEN
+		RETURN 'Review does not exist.' ;
+	END IF ;
+
+	IF NOT EXISTS (
+	SELECT 1 FROM reviews WHERE id = p_reviewId
+	AND userId = p_userId
+	) THEN 
+		RETURN 'This review does not belong to you.' ;
+	END IF ;
+
+	DELETE FROM reviews WHERE id = p_reviewId ;
+	RETURN 'Review successfully deleted' ;
+
+END ;
+$$;
+
+
+--
+-- TOC entry 258 (class 1255 OID 17305)
+-- Name: get_comment(integer); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.get_comment(p_reviewid integer) RETURNS TABLE(id integer, reviewid integer, username character varying, userid integer, text character varying, parent_id integer)
+    LANGUAGE plpgsql
+    AS $$ 
+BEGIN 
+
+	RETURN QUERY 
+	SELECT c.id, c.reviewId, m.username, c.userId, c.text, c.parent_Id FROM comments c
+	JOIN member m ON m.id = c.userId
+	WHERE c.reviewId = p_reviewId
+	AND c.parent_Id IS NULL
+	ORDER BY COALESCE (c.parent_Id, c.id), c.created_At ;
+
+END ;
+$$;
+
+
+--
+-- TOC entry 243 (class 1255 OID 17304)
+-- Name: get_comment_replies(integer); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.get_comment_replies(p_parentid integer) RETURNS TABLE(id integer, reviewid integer, username character varying, userid integer, text character varying, parent_id integer)
+    LANGUAGE plpgsql
+    AS $$ 
+BEGIN 
+    RETURN QUERY 
+    SELECT c.id, c.reviewId, m.username, c.userId, c.text, c.parent_Id
+    FROM comments c
+    JOIN member m ON m.id = c.userId
+    WHERE c.parent_Id = p_parentId
+    ORDER BY c.created_at;
+END ;
+$$;
+
+
+--
+-- TOC entry 239 (class 1255 OID 17287)
+-- Name: get_reviews(integer); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.get_reviews(p_userid integer) RETURNS TABLE(id integer, name character varying, rating integer, text character varying, updated_at timestamp with time zone)
+    LANGUAGE plpgsql
+    AS $$ 
+BEGIN
+    RETURN QUERY
+    SELECT r.id, p.name, r.rating, r.text, r.updated_at
+    FROM reviews r
+    JOIN product p ON p.id = r.productid
+    WHERE r.userId = p_userId;
+END;
+$$;
+
+
+--
+-- TOC entry 259 (class 1255 OID 17376)
+-- Name: get_sale_order_summary(integer, integer, character, character, integer, integer, numeric, numeric, character, character varying, integer); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.get_sale_order_summary(p_memberid integer DEFAULT NULL::integer, p_productid integer DEFAULT NULL::integer, p_gender character DEFAULT NULL::bpchar, p_product_type character DEFAULT NULL::bpchar, p_max_age integer DEFAULT NULL::integer, p_min_age integer DEFAULT NULL::integer, p_max_spending numeric DEFAULT NULL::numeric, p_min_spending numeric DEFAULT NULL::numeric, p_order_status character DEFAULT NULL::bpchar, p_product_name character varying DEFAULT NULL::character varying, p_no_of_purchases integer DEFAULT NULL::integer) RETURNS TABLE(username character varying, product_name character varying, total_orders bigint, total_spent numeric, total_quantity numeric)
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    RETURN QUERY 
+    SELECT 
+        m.username,
+        p.name AS product_name,
+        COUNT(DISTINCT so.id) AS total_orders,
+        SUM(soi.quantity * p.unit_price) AS total_spent,
+        SUM(soi.quantity) AS total_quantity
+    FROM sale_order so
+    JOIN member m ON m.id = so.member_id
+    JOIN sale_order_item soi ON soi.sale_order_id = so.id
+    JOIN product p ON p.id = soi.product_id
+    WHERE 
+        (p_productId IS NULL OR p.id = p_productId)
+        AND (p_memberId IS NULL OR m.id = p_memberId)
+        AND (p_gender IS NULL OR m.gender = p_gender)
+        AND (p_product_type IS NULL OR p.product_type ILIKE '%' || p_product_type || '%')
+        AND (p_max_age IS NULL OR DATE_PART('year', AGE(CURRENT_DATE, m.dob)) <= p_max_age)
+        AND (p_min_age IS NULL OR DATE_PART('year', AGE(CURRENT_DATE, m.dob)) >= p_min_age)
+        AND (p_order_status IS NULL OR so.status ILIKE '%' || p_order_status || '%') 
+        AND (p_product_name IS NULL OR p.name ILIKE '%' || p_product_name || '%')
+    GROUP BY m.id, m.username, p.name
+    HAVING 
+        (p_min_spending IS NULL OR SUM(soi.quantity * p.unit_price) >= p_min_spending)
+        AND (p_max_spending IS NULL OR SUM(soi.quantity * p.unit_price) <= p_max_spending)
+        AND (p_no_of_purchases IS NULL OR COUNT(DISTINCT so.id) = p_no_of_purchases)
+    ORDER BY total_orders DESC;
+END;
+$$;
+
+
+--
+-- TOC entry 260 (class 1255 OID 20670)
+-- Name: place_order(integer, integer, integer); Type: PROCEDURE; Schema: public; Owner: -
+--
+
+CREATE PROCEDURE public.place_order(IN p_product_id integer, IN p_member_id integer, IN p_quantity integer)
+    LANGUAGE plpgsql
+    AS $$
+DECLARE
+    new_order_id INT;
+    current_stock INT;
+BEGIN
+    -- Create sale order header
+    INSERT INTO sale_order(member_id, order_datetime, status)
+    VALUES (p_member_id, NOW(), 'PACKING')
+    RETURNING id INTO new_order_id;
+
+    -- Check stock
+    SELECT stock_quantity INTO current_stock
+    FROM product
+    WHERE id = p_product_id
+    FOR UPDATE;
+
+    IF current_stock >= p_quantity THEN
+        -- Deduct stock
+        UPDATE product
+        SET stock_quantity = stock_quantity - p_quantity
+        WHERE id = p_product_id;
+
+        -- Insert order item
+        INSERT INTO sale_order_item(sale_order_id, product_id, quantity)
+        VALUES (new_order_id, p_product_id, p_quantity);
+
+		DELETE FROM cart 
+		WHERE userid = p_member_id
+		AND productid = p_product_id;
+
+    ELSE
+       RAISE EXCEPTION 'Insufficient stock for product % (requested %, available %)', 
+            p_product_id, p_quantity, current_stock;
+    END IF;
+END;
+$$;
+
+
+--
+-- TOC entry 256 (class 1255 OID 17297)
+-- Name: show_prod_reviews(integer); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.show_prod_reviews(p_productid integer) RETURNS TABLE(id integer, username character varying, rating integer, text character varying, updated_at timestamp with time zone)
+    LANGUAGE plpgsql
+    AS $$ 
+BEGIN 
+	RETURN QUERY 
+	SELECT r.id, m.username, r.rating, r.text, r.updated_at
+    FROM reviews r 
+    JOIN member m ON r.userId = m.id 
+    WHERE r.productId = p_productId ;
+END ;
+$$;
+
+
+--
+-- TOC entry 240 (class 1255 OID 17288)
+-- Name: update_review(integer, integer, character varying, integer); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.update_review(p_reviewid integer, p_rating integer, p_text character varying, p_userid integer) RETURNS void
+    LANGUAGE plpgsql
+    AS $$
+BEGIN 
+	UPDATE reviews 
+	SET rating = p_rating,
+		text = p_text,
+		updated_at = NOW()
+		WHERE id = p_reviewId 
+		AND userId = p_userId ;
+
+IF NOT FOUND 
+THEN
+	RAISE EXCEPTION 'Review not found or unauthorised' ;
+END IF ;
+END ;
+
+$$;
+
+
+--
+-- TOC entry 231 (class 1259 OID 19377)
+-- Name: _prisma_migrations; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public._prisma_migrations (
+    id character varying(36) NOT NULL,
+    checksum character varying(64) NOT NULL,
+    finished_at timestamp with time zone,
+    migration_name character varying(255) NOT NULL,
+    logs text,
+    rolled_back_at timestamp with time zone,
+    started_at timestamp with time zone DEFAULT now() NOT NULL,
+    applied_steps_count integer DEFAULT 0 NOT NULL
+);
+
+
+--
+-- TOC entry 226 (class 1259 OID 17307)
+-- Name: cart; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.cart (
+    id integer NOT NULL,
+    userid integer NOT NULL,
+    productid integer NOT NULL,
+    quantity integer NOT NULL,
+    created_at timestamp with time zone DEFAULT now(),
+    updated_at timestamp with time zone
+);
+
+
+--
+-- TOC entry 225 (class 1259 OID 17306)
+-- Name: cart_id_seq; Type: SEQUENCE; Schema: public; Owner: -
+--
+
+CREATE SEQUENCE public.cart_id_seq
+    AS integer
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1;
+
+
+--
+-- TOC entry 3728 (class 0 OID 0)
+-- Dependencies: 225
+-- Name: cart_id_seq; Type: SEQUENCE OWNED BY; Schema: public; Owner: -
+--
+
+ALTER SEQUENCE public.cart_id_seq OWNED BY public.cart.id;
+
+
+--
+-- TOC entry 230 (class 1259 OID 17354)
+-- Name: comments; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.comments (
+    id integer NOT NULL,
+    userid integer NOT NULL,
+    reviewid integer NOT NULL,
+    text character varying(255) NOT NULL,
+    parent_id integer,
+    created_at timestamp with time zone DEFAULT now()
+);
+
+
+--
+-- TOC entry 229 (class 1259 OID 17353)
+-- Name: comments_id_seq; Type: SEQUENCE; Schema: public; Owner: -
+--
+
+CREATE SEQUENCE public.comments_id_seq
+    AS integer
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1;
+
+
+--
+-- TOC entry 3729 (class 0 OID 0)
+-- Dependencies: 229
+-- Name: comments_id_seq; Type: SEQUENCE OWNED BY; Schema: public; Owner: -
+--
+
+ALTER SEQUENCE public.comments_id_seq OWNED BY public.comments.id;
+
+
+--
+-- TOC entry 233 (class 1259 OID 20622)
+-- Name: discount; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.discount (
+    id integer NOT NULL,
+    name character varying(255) NOT NULL,
+    type character varying(20) NOT NULL,
+    method character varying(20) NOT NULL,
+    value numeric DEFAULT 0 NOT NULL,
+    min_quantity integer,
+    min_amount numeric,
+    start_date timestamp with time zone DEFAULT now(),
+    end_date timestamp with time zone,
+    active boolean DEFAULT true,
+    created_at timestamp with time zone DEFAULT now(),
+    updated_at timestamp with time zone,
+    CONSTRAINT discount_method_check CHECK (((method)::text = ANY ((ARRAY['PERCENTAGE'::character varying, 'FIXED_AMOUNT'::character varying])::text[]))),
+    CONSTRAINT discount_type_check CHECK (((type)::text = ANY ((ARRAY['PRODUCT'::character varying, 'ALL_ITEMS'::character varying, 'SHIPPING'::character varying])::text[])))
+);
+
+
+--
+-- TOC entry 232 (class 1259 OID 20621)
+-- Name: discount_id_seq; Type: SEQUENCE; Schema: public; Owner: -
+--
+
+CREATE SEQUENCE public.discount_id_seq
+    AS integer
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1;
+
+
+--
+-- TOC entry 3730 (class 0 OID 0)
+-- Dependencies: 232
+-- Name: discount_id_seq; Type: SEQUENCE OWNED BY; Schema: public; Owner: -
+--
+
+ALTER SEQUENCE public.discount_id_seq OWNED BY public.discount.id;
+
+
+--
+-- TOC entry 215 (class 1259 OID 16815)
+-- Name: member; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.member (
+    id integer NOT NULL,
+    username character varying(50) NOT NULL,
+    email character varying(50) NOT NULL,
+    dob date NOT NULL,
+    password character varying(255) NOT NULL,
+    role integer NOT NULL,
+    gender character(1) NOT NULL
+);
+
+
+--
+-- TOC entry 216 (class 1259 OID 16818)
+-- Name: member_id_seq; Type: SEQUENCE; Schema: public; Owner: -
+--
+
+CREATE SEQUENCE public.member_id_seq
+    AS integer
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1;
+
+
+--
+-- TOC entry 3731 (class 0 OID 0)
+-- Dependencies: 216
+-- Name: member_id_seq; Type: SEQUENCE OWNED BY; Schema: public; Owner: -
+--
+
+ALTER SEQUENCE public.member_id_seq OWNED BY public.member.id;
+
+
+--
+-- TOC entry 217 (class 1259 OID 16819)
+-- Name: member_role; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.member_role (
+    id integer NOT NULL,
+    name character varying(25)
+);
+
+
+--
+-- TOC entry 218 (class 1259 OID 16822)
+-- Name: member_role_id_seq; Type: SEQUENCE; Schema: public; Owner: -
+--
+
+CREATE SEQUENCE public.member_role_id_seq
+    AS integer
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1;
+
+
+--
+-- TOC entry 3732 (class 0 OID 0)
+-- Dependencies: 218
+-- Name: member_role_id_seq; Type: SEQUENCE OWNED BY; Schema: public; Owner: -
+--
+
+ALTER SEQUENCE public.member_role_id_seq OWNED BY public.member_role.id;
+
+
+--
+-- TOC entry 219 (class 1259 OID 16823)
+-- Name: product; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.product (
+    id integer NOT NULL,
+    name character varying(255),
+    description text,
+    unit_price numeric NOT NULL,
+    stock_quantity numeric DEFAULT 0 NOT NULL,
+    country character varying(100),
+    product_type character varying(50),
+    image_url character varying(255) DEFAULT '/images/product.png'::character varying,
+    manufactured_on timestamp without time zone
+);
+
+
+--
+-- TOC entry 235 (class 1259 OID 20637)
+-- Name: product_discount; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.product_discount (
+    id integer NOT NULL,
+    discount_id integer NOT NULL,
+    product_id integer NOT NULL,
+    created_at timestamp with time zone DEFAULT now(),
+    updated_at timestamp with time zone DEFAULT now()
+);
+
+
+--
+-- TOC entry 234 (class 1259 OID 20636)
+-- Name: product_discount_id_seq; Type: SEQUENCE; Schema: public; Owner: -
+--
+
+CREATE SEQUENCE public.product_discount_id_seq
+    AS integer
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1;
+
+
+--
+-- TOC entry 3733 (class 0 OID 0)
+-- Dependencies: 234
+-- Name: product_discount_id_seq; Type: SEQUENCE OWNED BY; Schema: public; Owner: -
+--
+
+ALTER SEQUENCE public.product_discount_id_seq OWNED BY public.product_discount.id;
+
+
+--
+-- TOC entry 220 (class 1259 OID 16830)
+-- Name: product_id_seq; Type: SEQUENCE; Schema: public; Owner: -
+--
+
+CREATE SEQUENCE public.product_id_seq
+    AS integer
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1;
+
+
+--
+-- TOC entry 3734 (class 0 OID 0)
+-- Dependencies: 220
+-- Name: product_id_seq; Type: SEQUENCE OWNED BY; Schema: public; Owner: -
+--
+
+ALTER SEQUENCE public.product_id_seq OWNED BY public.product.id;
+
+
+--
+-- TOC entry 228 (class 1259 OID 17336)
+-- Name: reviews; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.reviews (
+    id integer NOT NULL,
+    userid integer NOT NULL,
+    productid integer NOT NULL,
+    rating integer NOT NULL,
+    text character varying(255) NOT NULL,
+    created_at timestamp with time zone DEFAULT now(),
+    updated_at timestamp with time zone
+);
+
+
+--
+-- TOC entry 227 (class 1259 OID 17335)
+-- Name: reviews_id_seq; Type: SEQUENCE; Schema: public; Owner: -
+--
+
+CREATE SEQUENCE public.reviews_id_seq
+    AS integer
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1;
+
+
+--
+-- TOC entry 3735 (class 0 OID 0)
+-- Dependencies: 227
+-- Name: reviews_id_seq; Type: SEQUENCE OWNED BY; Schema: public; Owner: -
+--
+
+ALTER SEQUENCE public.reviews_id_seq OWNED BY public.reviews.id;
+
+
+--
+-- TOC entry 221 (class 1259 OID 16831)
+-- Name: sale_order; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.sale_order (
+    id integer NOT NULL,
+    member_id integer,
+    order_datetime timestamp without time zone NOT NULL,
+    status character varying(10)
+);
+
+
+--
+-- TOC entry 222 (class 1259 OID 16834)
+-- Name: sale_order_id_seq; Type: SEQUENCE; Schema: public; Owner: -
+--
+
+CREATE SEQUENCE public.sale_order_id_seq
+    AS integer
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1;
+
+
+--
+-- TOC entry 3736 (class 0 OID 0)
+-- Dependencies: 222
+-- Name: sale_order_id_seq; Type: SEQUENCE OWNED BY; Schema: public; Owner: -
+--
+
+ALTER SEQUENCE public.sale_order_id_seq OWNED BY public.sale_order.id;
+
+
+--
+-- TOC entry 223 (class 1259 OID 16835)
+-- Name: sale_order_item; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.sale_order_item (
+    id integer NOT NULL,
+    sale_order_id integer NOT NULL,
+    product_id integer NOT NULL,
+    quantity numeric NOT NULL
+);
+
+
+--
+-- TOC entry 224 (class 1259 OID 16840)
+-- Name: sale_order_item_id_seq; Type: SEQUENCE; Schema: public; Owner: -
+--
+
+CREATE SEQUENCE public.sale_order_item_id_seq
+    AS integer
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1;
+
+
+--
+-- TOC entry 3737 (class 0 OID 0)
+-- Dependencies: 224
+-- Name: sale_order_item_id_seq; Type: SEQUENCE OWNED BY; Schema: public; Owner: -
+--
+
+ALTER SEQUENCE public.sale_order_item_id_seq OWNED BY public.sale_order_item.id;
+
+
+--
+-- TOC entry 237 (class 1259 OID 20656)
+-- Name: shipping_discount; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.shipping_discount (
+    id integer NOT NULL,
+    discount_id integer NOT NULL,
+    created_at timestamp with time zone DEFAULT now(),
+    updated_at timestamp with time zone DEFAULT now()
+);
+
+
+--
+-- TOC entry 236 (class 1259 OID 20655)
+-- Name: shipping_discount_id_seq; Type: SEQUENCE; Schema: public; Owner: -
+--
+
+CREATE SEQUENCE public.shipping_discount_id_seq
+    AS integer
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1;
+
+
+--
+-- TOC entry 3738 (class 0 OID 0)
+-- Dependencies: 236
+-- Name: shipping_discount_id_seq; Type: SEQUENCE OWNED BY; Schema: public; Owner: -
+--
+
+ALTER SEQUENCE public.shipping_discount_id_seq OWNED BY public.shipping_discount.id;
+
+
+--
+-- TOC entry 3516 (class 2604 OID 17310)
+-- Name: cart id; Type: DEFAULT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.cart ALTER COLUMN id SET DEFAULT nextval('public.cart_id_seq'::regclass);
+
+
+--
+-- TOC entry 3520 (class 2604 OID 17357)
+-- Name: comments id; Type: DEFAULT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.comments ALTER COLUMN id SET DEFAULT nextval('public.comments_id_seq'::regclass);
+
+
+--
+-- TOC entry 3524 (class 2604 OID 20625)
+-- Name: discount id; Type: DEFAULT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.discount ALTER COLUMN id SET DEFAULT nextval('public.discount_id_seq'::regclass);
+
+
+--
+-- TOC entry 3509 (class 2604 OID 16841)
+-- Name: member id; Type: DEFAULT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.member ALTER COLUMN id SET DEFAULT nextval('public.member_id_seq'::regclass);
+
+
+--
+-- TOC entry 3510 (class 2604 OID 16842)
+-- Name: member_role id; Type: DEFAULT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.member_role ALTER COLUMN id SET DEFAULT nextval('public.member_role_id_seq'::regclass);
+
+
+--
+-- TOC entry 3511 (class 2604 OID 16843)
+-- Name: product id; Type: DEFAULT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.product ALTER COLUMN id SET DEFAULT nextval('public.product_id_seq'::regclass);
+
+
+--
+-- TOC entry 3529 (class 2604 OID 20640)
+-- Name: product_discount id; Type: DEFAULT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.product_discount ALTER COLUMN id SET DEFAULT nextval('public.product_discount_id_seq'::regclass);
+
+
+--
+-- TOC entry 3518 (class 2604 OID 17339)
+-- Name: reviews id; Type: DEFAULT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.reviews ALTER COLUMN id SET DEFAULT nextval('public.reviews_id_seq'::regclass);
+
+
+--
+-- TOC entry 3514 (class 2604 OID 16844)
+-- Name: sale_order id; Type: DEFAULT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sale_order ALTER COLUMN id SET DEFAULT nextval('public.sale_order_id_seq'::regclass);
+
+
+--
+-- TOC entry 3515 (class 2604 OID 16845)
+-- Name: sale_order_item id; Type: DEFAULT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sale_order_item ALTER COLUMN id SET DEFAULT nextval('public.sale_order_item_id_seq'::regclass);
+
+
+--
+-- TOC entry 3532 (class 2604 OID 20659)
+-- Name: shipping_discount id; Type: DEFAULT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.shipping_discount ALTER COLUMN id SET DEFAULT nextval('public.shipping_discount_id_seq'::regclass);
+
+
+--
+-- TOC entry 3559 (class 2606 OID 19385)
+-- Name: _prisma_migrations _prisma_migrations_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public._prisma_migrations
+    ADD CONSTRAINT _prisma_migrations_pkey PRIMARY KEY (id);
+
+
+--
+-- TOC entry 3552 (class 2606 OID 17312)
+-- Name: cart cart_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.cart
+    ADD CONSTRAINT cart_pkey PRIMARY KEY (id);
+
+
+--
+-- TOC entry 3557 (class 2606 OID 17360)
+-- Name: comments comments_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.comments
+    ADD CONSTRAINT comments_pkey PRIMARY KEY (id);
+
+
+--
+-- TOC entry 3561 (class 2606 OID 20635)
+-- Name: discount discount_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.discount
+    ADD CONSTRAINT discount_pkey PRIMARY KEY (id);
+
+
+--
+-- TOC entry 3538 (class 2606 OID 16847)
+-- Name: member member_email_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.member
+    ADD CONSTRAINT member_email_key UNIQUE (email);
+
+
+--
+-- TOC entry 3540 (class 2606 OID 16849)
+-- Name: member member_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.member
+    ADD CONSTRAINT member_pkey PRIMARY KEY (id);
+
+
+--
+-- TOC entry 3544 (class 2606 OID 16851)
+-- Name: member_role member_role_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.member_role
+    ADD CONSTRAINT member_role_pkey PRIMARY KEY (id);
+
+
+--
+-- TOC entry 3542 (class 2606 OID 16853)
+-- Name: member member_username_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.member
+    ADD CONSTRAINT member_username_key UNIQUE (username);
+
+
+--
+-- TOC entry 3563 (class 2606 OID 20644)
+-- Name: product_discount product_discount_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.product_discount
+    ADD CONSTRAINT product_discount_pkey PRIMARY KEY (id);
+
+
+--
+-- TOC entry 3546 (class 2606 OID 16855)
+-- Name: product product_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.product
+    ADD CONSTRAINT product_pkey PRIMARY KEY (id);
+
+
+--
+-- TOC entry 3555 (class 2606 OID 17342)
+-- Name: reviews reviews_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.reviews
+    ADD CONSTRAINT reviews_pkey PRIMARY KEY (id);
+
+
+--
+-- TOC entry 3550 (class 2606 OID 16857)
+-- Name: sale_order_item sale_order_item_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sale_order_item
+    ADD CONSTRAINT sale_order_item_pkey PRIMARY KEY (id);
+
+
+--
+-- TOC entry 3548 (class 2606 OID 16859)
+-- Name: sale_order sale_order_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sale_order
+    ADD CONSTRAINT sale_order_pkey PRIMARY KEY (id);
+
+
+--
+-- TOC entry 3565 (class 2606 OID 20663)
+-- Name: shipping_discount shipping_discount_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.shipping_discount
+    ADD CONSTRAINT shipping_discount_pkey PRIMARY KEY (id);
+
+
+--
+-- TOC entry 3553 (class 1259 OID 19878)
+-- Name: cart_userid_productid_key; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX cart_userid_productid_key ON public.cart USING btree (userid, productid);
+
+
+--
+-- TOC entry 3570 (class 2606 OID 17318)
+-- Name: cart cart_productid_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.cart
+    ADD CONSTRAINT cart_productid_fkey FOREIGN KEY (productid) REFERENCES public.product(id) ON DELETE CASCADE;
+
+
+--
+-- TOC entry 3571 (class 2606 OID 17313)
+-- Name: cart cart_userid_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.cart
+    ADD CONSTRAINT cart_userid_fkey FOREIGN KEY (userid) REFERENCES public.member(id) ON DELETE CASCADE;
+
+
+--
+-- TOC entry 3574 (class 2606 OID 17371)
+-- Name: comments comments_parent_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.comments
+    ADD CONSTRAINT comments_parent_id_fkey FOREIGN KEY (parent_id) REFERENCES public.comments(id) ON DELETE CASCADE;
+
+
+--
+-- TOC entry 3575 (class 2606 OID 17366)
+-- Name: comments comments_reviewid_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.comments
+    ADD CONSTRAINT comments_reviewid_fkey FOREIGN KEY (reviewid) REFERENCES public.reviews(id);
+
+
+--
+-- TOC entry 3576 (class 2606 OID 17361)
+-- Name: comments comments_userid_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.comments
+    ADD CONSTRAINT comments_userid_fkey FOREIGN KEY (userid) REFERENCES public.member(id) ON DELETE CASCADE;
+
+
+--
+-- TOC entry 3566 (class 2606 OID 16860)
+-- Name: member fk_member_role_id; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.member
+    ADD CONSTRAINT fk_member_role_id FOREIGN KEY (role) REFERENCES public.member_role(id);
+
+
+--
+-- TOC entry 3568 (class 2606 OID 16865)
+-- Name: sale_order_item fk_sale_order_item_product; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sale_order_item
+    ADD CONSTRAINT fk_sale_order_item_product FOREIGN KEY (product_id) REFERENCES public.product(id);
+
+
+--
+-- TOC entry 3569 (class 2606 OID 16870)
+-- Name: sale_order_item fk_sale_order_item_sale_order; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sale_order_item
+    ADD CONSTRAINT fk_sale_order_item_sale_order FOREIGN KEY (sale_order_id) REFERENCES public.sale_order(id);
+
+
+--
+-- TOC entry 3567 (class 2606 OID 16875)
+-- Name: sale_order fk_sale_order_member; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sale_order
+    ADD CONSTRAINT fk_sale_order_member FOREIGN KEY (member_id) REFERENCES public.member(id);
+
+
+--
+-- TOC entry 3577 (class 2606 OID 20645)
+-- Name: product_discount product_discount_discount_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.product_discount
+    ADD CONSTRAINT product_discount_discount_id_fkey FOREIGN KEY (discount_id) REFERENCES public.discount(id) ON DELETE CASCADE;
+
+
+--
+-- TOC entry 3578 (class 2606 OID 20650)
+-- Name: product_discount product_discount_product_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.product_discount
+    ADD CONSTRAINT product_discount_product_id_fkey FOREIGN KEY (product_id) REFERENCES public.product(id) ON DELETE CASCADE;
+
+
+--
+-- TOC entry 3572 (class 2606 OID 17348)
+-- Name: reviews reviews_productid_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.reviews
+    ADD CONSTRAINT reviews_productid_fkey FOREIGN KEY (productid) REFERENCES public.product(id);
+
+
+--
+-- TOC entry 3573 (class 2606 OID 17343)
+-- Name: reviews reviews_userid_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.reviews
+    ADD CONSTRAINT reviews_userid_fkey FOREIGN KEY (userid) REFERENCES public.member(id) ON DELETE CASCADE;
+
+
+--
+-- TOC entry 3579 (class 2606 OID 20664)
+-- Name: shipping_discount shipping_discount_discount_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.shipping_discount
+    ADD CONSTRAINT shipping_discount_discount_id_fkey FOREIGN KEY (discount_id) REFERENCES public.discount(id) ON DELETE CASCADE;
+
+
+-- Completed on 2025-08-15 04:42:35 +08
+
+--
+-- PostgreSQL database dump complete
+--
+
